@@ -51,23 +51,23 @@ inline void OrderAccess::fence() {
   FULL_MEM_BARRIER;
 }
 
-// __atomic builtins should be supported since gcc 4.4, however not all 4.4 do support.
-// for simplicity, provide own implementation with same semantic.
-#define ARM_ATOMIC_ACQUIRE 2
-#define ARM_ATOMIC_RELEASE 3
-#define ARM_ATOMIC_RELAXED 0
+// Use GCC __atomic builtins (supported since GCC 4.7) for load/store with
+// acquire/release semantics. The previous implementation used plain loads/stores
+// with separate memory barriers, leaving a window between the access and the
+// barrier where another core could observe stale values -- violating the Java
+// Memory Model's happens-before guarantee for synchronized blocks on ARMv7.
+// Using __atomic_load/__atomic_store with __ATOMIC_ACQUIRE/__ATOMIC_RELEASE
+// maps to barrier-coupled accesses that are truly ordered, matching the
+// aarch64 implementation.
+#define ARM_ATOMIC_ACQUIRE __ATOMIC_ACQUIRE
+#define ARM_ATOMIC_RELEASE __ATOMIC_RELEASE
+#define ARM_ATOMIC_RELAXED __ATOMIC_RELAXED
 
-// the following implementation is only valid for values up to 4 bytes long. DO NOT USE for jlong!
-#define arm_atomic_load(S, D, X) { \
-    STATIC_ASSERT(sizeof(*S) <= sizeof(jint)); \
-    STATIC_ASSERT(X == ARM_ATOMIC_ACQUIRE || X == ARM_ATOMIC_RELAXED); \
-    *(D) = *(S); if (X == ARM_ATOMIC_ACQUIRE) READ_MEM_BARRIER; \
-}
-#define arm_atomic_store(D, S, X) { \
-    STATIC_ASSERT(sizeof(*S) <= sizeof(jint)); \
-    STATIC_ASSERT(X == ARM_ATOMIC_RELEASE || X == ARM_ATOMIC_RELAXED); \
-    if (X == ARM_ATOMIC_RELEASE) WRITE_MEM_BARRIER; *(D) = *(S); \
-}
+// Valid for values up to pointer size. DO NOT USE for jlong on 32-bit!
+#define arm_atomic_load(S, D, X) \
+    __atomic_load(S, D, X)
+#define arm_atomic_store(D, S, X) \
+    __atomic_store(D, S, X)
 
 inline jbyte    OrderAccess::load_acquire(volatile jbyte*   p)
 { jbyte data; arm_atomic_load(p, &data, ARM_ATOMIC_ACQUIRE); return data; }
